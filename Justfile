@@ -502,7 +502,7 @@ spawn-vm rebuild="0" type="qcow2" ram="6G":
     [ "{{ rebuild }}" -eq 1 ] && echo "重新构建 ISO" && just build-vm {{ rebuild }} {{ type }}
 
     systemd-vmspawn \
-      -M "bootc-image" \
+      -M "linkcccp-bazzite" \
       --console=gui \
       --cpus=2 \
       --ram=$(echo {{ ram }}| numfmt --from=iec) \

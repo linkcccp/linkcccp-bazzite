@@ -1,4 +1,4 @@
-# bootc-image
+# linkcccp-bazzite
 
 基于 [Bazzite DX](https://github.com/ublue-os/bazzite)（KDE + NVIDIA open 内核模块）的个人
 bootc 镜像，按 [ublue-os/image-template](https://github.com/ublue-os/image-template) 的官方结构维护。
@@ -105,7 +105,7 @@ Bazzite 默认的 SteamOS automount 每次插入都先跑 `fsck.<type> -y`，1TB
 - `/usr/lib/os-release` 的 `VERSION` / `PRETTY_NAME` / `OSTREE_VERSION` / `BUILD_ID` /
   `BOOTLOADER_NAME` → GRUB 标题、`hostnamectl`、fastfetch、KDE「关于」
 - `/usr/share/ublue-os/image-info.json` 的 `version` / `version-pretty`
-- 上游版本另存一份到 `/usr/share/bootc-image/upstream-version`
+- 上游版本另存一份到 `/usr/share/linkcccp-bazzite/upstream-version`
 
 `build.sh` 会独立推导一遍再和 `just build` 传入的值对账，不一致直接构建失败——避免
 `bootc status` 与 GRUB 标题显示的版本不是同一个。
@@ -113,7 +113,7 @@ Bazzite 默认的 SteamOS automount 每次插入都先跑 `fsck.<type> -y`，1TB
 切到某个具体构建：
 
 ```sh
-sudo bootc switch ghcr.io/linkcccp/bootc-image:45.20261125.0.v0.1.0.t3
+sudo bootc switch ghcr.io/linkcccp/linkcccp-bazzite:45.20261125.0.v0.1.0.t3
 ```
 
 > 版本 tag 会累积（约每天一个）。要清理时可删掉旧的 `.tN`，不影响已部署机器（它们按 digest 走）。
@@ -128,7 +128,7 @@ just build                        # 推荐：自动算版本、传 label、写 o
 不用 `just` 时：
 
 ```sh
-podman build -t ghcr.io/linkcccp/bootc-image:latest .
+podman build -t ghcr.io/linkcccp/linkcccp-bazzite:latest .
 # 此时没有版本参数，os-release 用推导值，OCI label 为 dev
 ```
 
@@ -151,14 +151,14 @@ podman build -t ghcr.io/linkcccp/bootc-image:latest .
 
 | 工作流 | 触发 | 产物 |
 | --- | --- | --- |
-| `build.yml` | push 到 `main`、每天 10:05 UTC、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/bootc-image`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名 |
+| `build.yml` | push 到 `main`、每天 10:05 UTC、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名 |
 | `build-disk.yml` | 手动（可选上传 S3） | qcow2 + anaconda ISO（kickstart 装完后 `bootc switch` 到本镜像） |
 
 - 签名需要仓库 secret `SIGNING_SECRET`（cosign 私钥，**必须空密码**，workflow 不提供 `COSIGN_PASSWORD`）
 - 验证签名（公钥 `cosign.pub` 随仓库分发）：
 
   ```sh
-  cosign verify --key cosign.pub ghcr.io/linkcccp/bootc-image:latest
+  cosign verify --key cosign.pub ghcr.io/linkcccp/linkcccp-bazzite:latest
   ```
 
 - `build.yml` 的 checkout 必须保留 `lfs: true`，否则 GRUB 资源会以 LFS 指针形式进入镜像

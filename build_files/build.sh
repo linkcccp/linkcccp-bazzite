@@ -384,9 +384,9 @@ else
     fi
 fi
 
-install -d /usr/share/bootc-image
-printf '%s\n' "$upstream_version" >/usr/share/bootc-image/upstream-version
-printf '%s\n' "$build_version" >/usr/share/bootc-image/version
+install -d /usr/share/linkcccp-bazzite
+printf '%s\n' "$upstream_version" >/usr/share/linkcccp-bazzite/upstream-version
+printf '%s\n' "$build_version" >/usr/share/linkcccp-bazzite/version
 
 sed -i \
     -e "s|^VERSION=.*|VERSION=\"${build_version} (${codename})\"|" \
@@ -441,8 +441,8 @@ grep -qx 'GRUB_THEME="/boot/grub2/themes/vimix/theme.txt"' /etc/default/grub
 grep -qx 'GRUB_GRUBENV_UPDATE=no' /etc/default/grub
 test -L /etc/systemd/system/multi-user.target.wants/grub-theme-sync.service
 test ! -e /boot/grub2/themes
-test -s /usr/share/bootc-image/upstream-version
-test -s /usr/share/bootc-image/version
+test -s /usr/share/linkcccp-bazzite/upstream-version
+test -s /usr/share/linkcccp-bazzite/version
 grep -qx "VERSION=\"${build_version} (${codename})\"" /usr/lib/os-release
 grep -qx "PRETTY_NAME=\"${base_name} (Version: ${build_version})\"" /usr/lib/os-release
 grep -qx "OSTREE_VERSION='${build_version}'" /usr/lib/os-release
@@ -450,7 +450,7 @@ grep -qx "BUILD_ID=\"${build_version}\"" /usr/lib/os-release
 if [ -f /usr/share/ublue-os/image-info.json ]; then
     test "$(jq -r .version /usr/share/ublue-os/image-info.json)" = "$build_version"
 fi
-test "$(cat /usr/share/bootc-image/upstream-version)" != "$build_version"
+test "$(cat /usr/share/linkcccp-bazzite/upstream-version)" != "$build_version"
 test -L /etc/udev/rules.d/99-steamos-automount.rules
 grep -qx 'autoload=true' /etc/xdg/kded5rc
 grep -qx 'AutomountEnabled=true' /etc/xdg/kded_device_automounterrc

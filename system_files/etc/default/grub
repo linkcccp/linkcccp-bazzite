@@ -1,4 +1,4 @@
-# 由 bootc-image 镜像提供，见 build_files/build.sh「5. GRUB 主题」一节。
+# 由 linkcccp-bazzite 镜像提供，见 build_files/build.sh「5. GRUB 主题」一节。
 # 注意：ostree/bootc 上不要裸跑 grub2-mkconfig，必须带 --no-grubenv-update。
 GRUB_TIMEOUT=5
 GRUB_TIMEOUT_STYLE=menu

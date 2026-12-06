@@ -1,7 +1,7 @@
 [customizations.installer.kickstart]
 contents = """
 %post
-bootc switch --mutate-in-place --transport registry ghcr.io/linkcccp/bootc-image:latest
+bootc switch --mutate-in-place --transport registry ghcr.io/linkcccp/linkcccp-bazzite:latest
 %end
 """
 
