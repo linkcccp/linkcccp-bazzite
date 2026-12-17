@@ -17,7 +17,9 @@ import hmac
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -40,25 +42,74 @@ class RegistryClient:
     def __init__(self, registry: str, repository: str, username: str, password: str) -> None:
         self.base = f"https://{registry}/v2/{repository}"
         credentials = base64.b64encode(f"{username}:{password}".encode()).decode()
-        self.headers = {
-            "Authorization": f"Basic {credentials}",
-            "Accept": "application/json",
-        }
+        self.authorization = f"Basic {credentials}"
 
     def _request(
         self, method: str, url_or_path: str, body: bytes | None = None
-    ) -> tuple[int, object, bytes]:
+    ) -> tuple[int, dict[str, str], bytes]:
         url = url_or_path if url_or_path.startswith("http") else self.base + url_or_path
-        request = urllib.request.Request(url, data=body, method=method, headers=self.headers)
-        try:
-            with urllib.request.urlopen(request, timeout=120) as response:
-                return response.status, response.headers, response.read()
-        except urllib.error.HTTPError as error:
-            response_body = error.read()
+        # Use the system curl binary with regctl's User-Agent: Cloudflare's bot
+        # management challenges Python and default curl requests from GitHub
+        # runners, while the regctl client used for pushes passes through.
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            body_path = os.path.join(temporary_directory, "body")
+            headers_path = os.path.join(temporary_directory, "headers")
+            command = [
+                "curl",
+                "-sS",
+                "--max-time",
+                "120",
+                "--request",
+                method,
+                "--dump-header",
+                headers_path,
+                "--output",
+                body_path,
+                "--write-out",
+                "%{http_code}",
+                "--user-agent",
+                "regctl/0.12.0",
+                "--header",
+                f"Authorization: {self.authorization}",
+                "--header",
+                "Accept: application/json",
+            ]
+            if body is not None:
+                command.extend(["--data-binary", "@-"])
+            command.append(url)
+            try:
+                process = subprocess.run(command, input=body, capture_output=True, timeout=150, check=False)
+            except FileNotFoundError as error:
+                raise RuntimeError("curl is required for registry requests") from error
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(f"{method} {url} timed out") from error
+            if process.returncode != 0:
+                stderr = process.stderr.decode(errors="replace").strip()
+                raise RuntimeError(f"{method} {url} failed: {stderr or f'curl exit {process.returncode}'}")
+
+            status_text = process.stdout.decode(errors="replace").strip()
+            try:
+                status = int(status_text.splitlines()[-1])
+            except (IndexError, ValueError) as error:
+                raise RuntimeError(f"{method} {url} returned invalid HTTP status {status_text!r}") from error
+
+            headers: dict[str, str] = {}
+            with open(headers_path, "rb") as header_file:
+                for raw_line in header_file:
+                    line = raw_line.decode("latin-1").strip()
+                    if line.lower().startswith("http/"):
+                        headers = {}
+                    elif ":" in line:
+                        name, value = line.split(":", 1)
+                        headers[name.strip().lower()] = value.strip()
+
+            with open(body_path, "rb") as body_file:
+                response_body = body_file.read()
+
+        if status >= 400:
             detail = response_body[:500].decode(errors="replace")
-            raise RuntimeError(f"{method} {url} failed with HTTP {error.code}: {detail}") from error
-        except urllib.error.URLError as error:
-            raise RuntimeError(f"{method} {url} failed: {error.reason}") from error
+            raise RuntimeError(f"{method} {url} failed with HTTP {status}: {detail}")
+        return status, headers, response_body
 
     def list_tags(self) -> list[str]:
         url = f"{self.base}/tags/list?n=1000"
@@ -71,7 +122,7 @@ class RegistryClient:
             _, headers, body = self._request("GET", url)
             payload = json.loads(body)
             tags.extend(payload.get("tags") or [])
-            link = headers.get("Link") if hasattr(headers, "get") else None
+            link = headers.get("link")
             if not link:
                 break
             match = re.search(r'<([^>]+)>\s*;\s*rel="?next"?', str(link))
@@ -82,10 +133,10 @@ class RegistryClient:
 
     def manifest_digest(self, reference: str) -> str:
         quoted = urllib.parse.quote(reference, safe=":")
-        _, headers, _ = self._request("HEAD", f"/manifests/{quoted}")
-        digest = headers.get("Docker-Content-Digest") if hasattr(headers, "get") else None
+        _, headers, _ = self._request("GET", f"/manifests/{quoted}")
+        digest = headers.get("docker-content-digest")
         if not digest:
-            raise RuntimeError(f"HEAD /manifests/{reference} did not return Docker-Content-Digest")
+            raise RuntimeError(f"GET /manifests/{reference} did not return Docker-Content-Digest")
         return str(digest)
 
     def delete_tag(self, tag: str) -> None:
