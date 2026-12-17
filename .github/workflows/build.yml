@@ -15,6 +15,8 @@ on:
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
+  # Cloudflare Workers + R2 自建 registry（绑定自定义域名后改成新域名）
+  R2_REGISTRY: "bootc-oci-registry-production.linkzengyaoxiang.workers.dev"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
@@ -332,6 +334,52 @@ jobs:
           digest=$(< /tmp/digestfile)
 
           echo "digest=${digest}" >> $GITHUB_OUTPUT
+
+      # Cloudflare Workers 免费版请求体上限 100 MB，而本镜像有多个超过 100 MB 的
+      # zstd 层，普通 docker/podman push 会 413。regctl 按 OCI distribution 规范
+      # 分块 PATCH 上传，并直接从刚推到 GHCR 的镜像复制，保留 zstd 压缩和 chunkah
+      # 层注解，不需要重新压缩或导出本地镜像。
+      - name: Install regctl
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/bin"
+          curl -fsSL --retry 5 --retry-all-errors \
+            -o "${RUNNER_TEMP}/bin/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.12.0/regctl-linux-amd64
+          echo "5d29de7d03b04b50e03d7504bf57430d0d0cb434ffa126989b09960f1b0180e4  ${RUNNER_TEMP}/bin/regctl" | sha256sum -c -
+          chmod +x "${RUNNER_TEMP}/bin/regctl"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+          "${RUNNER_TEMP}/bin/regctl" version
+
+      - name: Push To Cloudflare R2 Registry
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          R2_REGISTRY_USERNAME: ${{ secrets.R2_REGISTRY_USERNAME }}
+          R2_REGISTRY_PASSWORD: ${{ secrets.R2_REGISTRY_PASSWORD }}
+          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
+        run: |
+          set -euo pipefail
+          : "${R2_REGISTRY_USERNAME:?GitHub secret R2_REGISTRY_USERNAME is not set}"
+          : "${R2_REGISTRY_PASSWORD:?GitHub secret R2_REGISTRY_PASSWORD is not set}"
+
+          # 超过 blob-max 的层改用分块上传；块大小固定 50 MB，既低于 Worker 的
+          # 100 MB 请求体上限，也满足 R2 multipart 各分片等长的要求。
+          regctl registry set "${R2_REGISTRY}" \
+            --blob-chunk 50000000 \
+            --blob-max 90000000 \
+            --skip-check
+          printf '%s' "${R2_REGISTRY_PASSWORD}" | regctl registry login "${R2_REGISTRY}" \
+            --user "${R2_REGISTRY_USERNAME}" \
+            --pass-stdin
+
+          r2_image="${R2_REGISTRY}/${IMAGE_REGISTRY#ghcr.io/}/${IMAGE_NAME}"
+          for tag in ${ALIAS_TAGS}; do
+            echo "Copying ${IMAGE_NAME}:${tag} -> ${r2_image}:${tag}"
+            regctl image copy \
+              "${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}" \
+              "${r2_image}:${tag}"
+          done
 
       # This section is optional and only needs to be enabled if you plan on distributing
       # your project for others to consume. You will need to create a public and private key
