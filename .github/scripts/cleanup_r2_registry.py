@@ -167,6 +167,13 @@ def xml_local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+def xml_child_text(parent: ET.Element, name: str) -> str:
+    for child in parent:
+        if xml_local_name(child.tag) == name:
+            return child.text or ""
+    return ""
+
+
 class R2S3Client:
     def __init__(self, account_id: str, access_key_id: str, secret_access_key: str, bucket: str) -> None:
         self.host = f"{account_id}.r2.cloudflarestorage.com"
@@ -272,23 +279,17 @@ class R2S3Client:
                 raise RuntimeError(f"ListMultipartUploads failed with HTTP {status} {code}: {message}")
             root = ET.fromstring(body)
 
-            def child_text(parent: ET.Element, name: str) -> str:
-                for child in parent:
-                    if xml_local_name(child.tag) == name:
-                        return child.text or ""
-                return ""
-
             for element in root:
                 if xml_local_name(element.tag) != "Upload":
                     continue
-                key = child_text(element, "Key")
-                upload_id = child_text(element, "UploadId")
+                key = xml_child_text(element, "Key")
+                upload_id = xml_child_text(element, "UploadId")
                 if key and upload_id:
                     uploads.append((key, upload_id))
-            if child_text(root, "IsTruncated").lower() != "true":
+            if xml_child_text(root, "IsTruncated").lower() != "true":
                 return uploads
-            next_key_marker = child_text(root, "NextKeyMarker")
-            next_upload_id_marker = child_text(root, "NextUploadIdMarker")
+            next_key_marker = xml_child_text(root, "NextKeyMarker")
+            next_upload_id_marker = xml_child_text(root, "NextUploadIdMarker")
             if not next_key_marker or not next_upload_id_marker:
                 raise RuntimeError("ListMultipartUploads was truncated without pagination markers")
             markers = {
@@ -296,6 +297,31 @@ class R2S3Client:
                 "upload-id-marker": next_upload_id_marker,
             }
         raise RuntimeError("ListMultipartUploads pagination loop detected")
+
+    def list_objects_summary(self) -> tuple[int, int]:
+        count = 0
+        total_size = 0
+        continuation_token: str | None = None
+        for _ in range(100000):
+            query = {"list-type": "2"}
+            if continuation_token:
+                query["continuation-token"] = continuation_token
+            status, body = self._signed_request("GET", f"/{self.bucket}", query)
+            if status != 200:
+                code, message = self._s3_error(body)
+                raise RuntimeError(f"ListObjectsV2 failed with HTTP {status} {code}: {message}")
+            root = ET.fromstring(body)
+            for element in root:
+                if xml_local_name(element.tag) != "Contents":
+                    continue
+                count += 1
+                total_size += int(xml_child_text(element, "Size") or "0")
+            if xml_child_text(root, "IsTruncated").lower() != "true":
+                return count, total_size
+            continuation_token = xml_child_text(root, "NextContinuationToken")
+            if not continuation_token:
+                raise RuntimeError("ListObjectsV2 was truncated without NextContinuationToken")
+        raise RuntimeError("ListObjectsV2 pagination loop detected")
 
     def abort_multipart_upload(self, key: str, upload_id: str) -> None:
         quoted_path = "/" + urllib.parse.quote(f"{self.bucket}/{key}", safe="/-_.~")
@@ -374,6 +400,11 @@ def main() -> None:
             s3.abort_multipart_upload(key, upload_id)
         time.sleep(1)
     print("Incomplete multipart uploads after cleanup: 0")
+    object_count, object_bytes = s3.list_objects_summary()
+    print(
+        f"R2 objects after cleanup: {object_count}, total size: {object_bytes} bytes "
+        f"({object_bytes / (1024 ** 3):.3f} GiB)"
+    )
     print("Registry cleanup complete.")
 
 
