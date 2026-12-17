@@ -5,7 +5,7 @@ on:
     branches:
       - main
   schedule:
-    - cron: '05 10 * * *'  # 10:05am UTC everyday
+    - cron: '05 10 */5 * *'  # 10:05am UTC, every 5 days (1/6/11/16/21/26/31)
   push:
     branches:
       - main
@@ -17,6 +17,7 @@ env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
   # Cloudflare Workers + R2 自建 registry
   R2_REGISTRY: "oci.linkcf.top"
+  R2_BUCKET: "bootc-oci-registry"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}
@@ -357,7 +358,6 @@ jobs:
         env:
           R2_REGISTRY_USERNAME: ${{ secrets.R2_REGISTRY_USERNAME }}
           R2_REGISTRY_PASSWORD: ${{ secrets.R2_REGISTRY_PASSWORD }}
-          ALIAS_TAGS: ${{ steps.gen-build-tags.outputs.alias_tags }}
         run: |
           set -euo pipefail
           : "${R2_REGISTRY_USERNAME:?GitHub secret R2_REGISTRY_USERNAME is not set}"
@@ -374,12 +374,25 @@ jobs:
             --pass-stdin
 
           r2_image="${R2_REGISTRY}/${IMAGE_REGISTRY#ghcr.io/}/${IMAGE_NAME}"
-          for tag in ${ALIAS_TAGS}; do
-            echo "Copying ${IMAGE_NAME}:${tag} -> ${r2_image}:${tag}"
-            regctl image copy \
-              "${IMAGE_REGISTRY}/${IMAGE_NAME}:${tag}" \
-              "${r2_image}:${tag}"
-          done
+          echo "Copying ${IMAGE_NAME}:${DEFAULT_TAG} -> ${r2_image}:${DEFAULT_TAG}"
+          regctl image copy \
+            "${IMAGE_REGISTRY}/${IMAGE_NAME}:${DEFAULT_TAG}" \
+            "${r2_image}:${DEFAULT_TAG}"
+
+      - name: Clean Up Cloudflare R2 Registry
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          R2_REPOSITORY: ${{ github.repository }}
+          R2_KEEP_TAG: latest
+          EXPECTED_LATEST_DIGEST: ${{ steps.push-image.outputs.digest }}
+          R2_REGISTRY_USERNAME: ${{ secrets.R2_REGISTRY_USERNAME }}
+          R2_REGISTRY_PASSWORD: ${{ secrets.R2_REGISTRY_PASSWORD }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/cleanup_r2_registry.py
 
       # This section is optional and only needs to be enabled if you plan on distributing
       # your project for others to consume. You will need to create a public and private key

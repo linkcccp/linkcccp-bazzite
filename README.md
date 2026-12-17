@@ -151,11 +151,13 @@ podman build -t ghcr.io/linkcccp/linkcccp-bazzite:latest .
 
 | 工作流 | 触发 | 产物 |
 | --- | --- | --- |
-| `build.yml` | push 到 `main`、每天 10:05 UTC、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名；同时镜像到 Cloudflare R2 registry `oci.linkcf.top/linkcccp/linkcccp-bazzite` |
+| `build.yml` | push 到 `main`、每月 1/6/11/16/21/26/31 日 10:05 UTC（约每 5 天）、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名；同时只把 `latest` 镜像到 Cloudflare R2 registry `oci.linkcf.top/linkcccp/linkcccp-bazzite`，随后清理旧 tag、GC 未引用 blob 并校验无残留 multipart upload |
+| `cleanup-r2-registry.yml` | 手动 | 对 R2 registry 执行同样的清理：只保留 `latest` tag，删除未引用 blob，abort 并校验所有未完成 multipart upload |
 | `build-disk.yml` | 手动（可选上传 S3） | qcow2 + anaconda ISO（kickstart 装完后 `bootc switch` 到本镜像） |
 
 - 签名需要仓库 secret `SIGNING_SECRET`（cosign 私钥，**必须空密码**，workflow 不提供 `COSIGN_PASSWORD`）
-- R2 镜像需要仓库 secrets `R2_REGISTRY_USERNAME` / `R2_REGISTRY_PASSWORD`（对应 Cloudflare Worker 的 `USERNAME` / `PASSWORD`，同一账号可 pull/push）。Worker 免费版请求体上限 100 MB，而本镜像有多个 >100 MB 的层，所以 workflow 用 `regctl image copy` 从 GHCR 复制并用分块 PATCH 上传，保留 zstd 层和 chunkah 注解；域名配置在 `build.yml` 顶部的 `R2_REGISTRY`（`oci.linkcf.top`）
+- R2 镜像需要仓库 secrets `R2_REGISTRY_USERNAME` / `R2_REGISTRY_PASSWORD`（对应 Cloudflare Worker 的 `USERNAME` / `PASSWORD`，同一账号可 pull/push）。Worker 免费版请求体上限 100 MB，而本镜像有多个 >100 MB 的层，所以 workflow 用 `regctl image copy` 从 GHCR 复制 `latest` 并用分块 PATCH 上传，保留 zstd 层和 chunkah 注解；域名配置在 `build.yml` 顶部的 `R2_REGISTRY`（`oci.linkcf.top`）
+- R2 清理步骤通过 S3 API 列出、abort 并复查 multipart upload，需要仓库 secrets `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`（Cloudflare R2 API token，权限 Object Read & Write，限定到 `bootc-oci-registry` 桶）。每次成功推送后，R2 只保留指向 `latest` 的 manifest 和它引用的 blob
 - 验证签名（公钥 `cosign.pub` 随仓库分发）：
 
   ```sh
@@ -187,7 +189,7 @@ ls /usr/share/plasma/desktoptheme/Fluent-light
 ## 已知限制
 
 - 本机构建若算出序号但没推送，下次 CI 可能复用同一个 `.tN`（版本号相同、内容不同）
-- 版本 tag 目前不自动清理
+- GHCR 的版本 tag 目前不自动清理（R2 只保留 `latest`）
 - `system_files/etc/default/grub` 会整体覆盖基座同名文件（`GRUB_CMDLINE_LINUX="rhgb quiet"`）；
   内核参数实际由 bootc 的 kargs 机制管理，不受影响
 - 屏蔽 SteamOS automount 后，Game Mode 不再自动挂载 SD 卡/U 盘；Desktop Mode 不受影响。
