@@ -15,8 +15,8 @@ on:
 
 env:
   IMAGE_REGISTRY: "ghcr.io/${{ github.repository_owner }}"  # do not edit
-  # Cloudflare Workers + R2 自建 registry（绑定自定义域名后改成新域名）
-  R2_REGISTRY: "bootc-oci-registry-production.linkzengyaoxiang.workers.dev"
+  # Cloudflare Workers + R2 自建 registry
+  R2_REGISTRY: "oci.linkcf.top"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref || github.run_id }}-${{ inputs.brand_name}}-${{ inputs.stream_name }}

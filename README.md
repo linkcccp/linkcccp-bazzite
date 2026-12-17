@@ -151,11 +151,11 @@ podman build -t ghcr.io/linkcccp/linkcccp-bazzite:latest .
 
 | 工作流 | 触发 | 产物 |
 | --- | --- | --- |
-| `build.yml` | push 到 `main`、每天 10:05 UTC、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名；同时镜像到 Cloudflare R2 registry `bootc-oci-registry-production.linkzengyaoxiang.workers.dev/linkcccp/linkcccp-bazzite` |
+| `build.yml` | push 到 `main`、每天 10:05 UTC、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名；同时镜像到 Cloudflare R2 registry `oci.linkcf.top/linkcccp/linkcccp-bazzite` |
 | `build-disk.yml` | 手动（可选上传 S3） | qcow2 + anaconda ISO（kickstart 装完后 `bootc switch` 到本镜像） |
 
 - 签名需要仓库 secret `SIGNING_SECRET`（cosign 私钥，**必须空密码**，workflow 不提供 `COSIGN_PASSWORD`）
-- R2 镜像需要仓库 secrets `R2_REGISTRY_USERNAME` / `R2_REGISTRY_PASSWORD`（对应 Cloudflare Worker 的 `USERNAME` / `PASSWORD`，同一账号可 pull/push）。Worker 免费版请求体上限 100 MB，而本镜像有多个 >100 MB 的层，所以 workflow 用 `regctl image copy` 从 GHCR 复制并用分块 PATCH 上传，保留 zstd 层和 chunkah 注解；绑定自定义域名后改 `build.yml` 顶部的 `R2_REGISTRY`
+- R2 镜像需要仓库 secrets `R2_REGISTRY_USERNAME` / `R2_REGISTRY_PASSWORD`（对应 Cloudflare Worker 的 `USERNAME` / `PASSWORD`，同一账号可 pull/push）。Worker 免费版请求体上限 100 MB，而本镜像有多个 >100 MB 的层，所以 workflow 用 `regctl image copy` 从 GHCR 复制并用分块 PATCH 上传，保留 zstd 层和 chunkah 注解；域名配置在 `build.yml` 顶部的 `R2_REGISTRY`（`oci.linkcf.top`）
 - 验证签名（公钥 `cosign.pub` 随仓库分发）：
 
   ```sh
