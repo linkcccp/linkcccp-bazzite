@@ -250,6 +250,13 @@ kwriteconfig6 --file /etc/xdg/kwinrc --group org.kde.kdecoration2 --key library 
 kwriteconfig6 --file /etc/xdg/kwinrc --group org.kde.kdecoration2 --key theme \
     __aurorae__svg__Fluent-light
 
+# 锁屏：基座的 steamdeck-kde-presets 在 /etc/xdg/kscreenlockerrc 里写死了
+# Autolock=false / LockOnResume=false，导致空闲和 s2idle 唤醒后都不锁屏。
+# 这里改回启用自动锁屏与唤醒后锁屏；用户仍可在 ~/.config/kscreenlockerrc 覆盖。
+kwriteconfig6 --file /etc/xdg/kscreenlockerrc --group Daemon --key Autolock true
+kwriteconfig6 --file /etc/xdg/kscreenlockerrc --group Daemon --key LockOnResume true
+chmod 0644 /etc/xdg/kscreenlockerrc
+
 # ---------------------------------------------------------------------------
 # 5. GRUB 主题（Vimix，4K 资源，随仓库分发）
 # ---------------------------------------------------------------------------
@@ -437,6 +444,9 @@ test -d /usr/share/plasma/desktoptheme/Fluent-light
 test -d /usr/share/aurorae/themes/Fluent-light
 test -f /usr/share/icons/fluent11/index.theme
 grep -qx 'ColorScheme=FluentLight' /etc/xdg/kdeglobals
+grep -qx 'Autolock=true' /etc/xdg/kscreenlockerrc
+grep -qx 'LockOnResume=true' /etc/xdg/kscreenlockerrc
+test "$(stat -c %a /etc/xdg/kscreenlockerrc)" = 644
 grep -qx 'GRUB_THEME="/boot/grub2/themes/vimix/theme.txt"' /etc/default/grub
 grep -qx 'GRUB_GRUBENV_UPDATE=no' /etc/default/grub
 test -L /etc/systemd/system/multi-user.target.wants/grub-theme-sync.service
