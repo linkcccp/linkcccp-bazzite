@@ -29,7 +29,7 @@ jobs:
     runs-on: ubuntu-26.04
 
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
 
@@ -268,6 +268,34 @@ jobs:
           test "${layers}" -le 256
           test "${layers}" -gt 128
 
+      - name: Export image manifest
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        run: |
+          set -euo pipefail
+          release_dir="${RUNNER_TEMP}/release"
+          mkdir -p "${release_dir}"
+
+          podman run --rm --entrypoint /usr/bin/rpm "${IMAGE_NAME}:${DEFAULT_TAG}" \
+            -qa --qf '%{NAME}\t%{EVR}\t%{ARCH}\n' | sort -u > "${release_dir}/rpm-manifest.txt"
+          test -s "${release_dir}/rpm-manifest.txt"
+
+          upstream_version="$(podman run --rm --entrypoint /bin/cat "${IMAGE_NAME}:${DEFAULT_TAG}" \
+            /usr/share/linkcccp-bazzite/upstream-version 2>/dev/null | tr -d '[:space:]' || true)"
+          own_version="$(tr -d '[:space:]' < build_files/VERSION)"
+          os_pretty_name="$(podman run --rm --entrypoint /bin/bash "${IMAGE_NAME}:${DEFAULT_TAG}" -c \
+            'grep -E "^PRETTY_NAME=" /usr/lib/os-release | head -n 1 | cut -d= -f2- | tr -d "\""' || true)"
+          kernel_version="$(podman run --rm --entrypoint /usr/bin/rpm "${IMAGE_NAME}:${DEFAULT_TAG}" \
+            -q --qf '%{EVR}.%{ARCH}\n' kernel-core 2>/dev/null | sort -V | tail -n 1 || true)"
+
+          {
+            echo "RELEASE_UPSTREAM_VERSION=${upstream_version}"
+            echo "RELEASE_OWN_VERSION=${own_version}"
+            echo "RELEASE_OS_PRETTY_NAME=${os_pretty_name}"
+            echo "RELEASE_KERNEL_VERSION=${kernel_version}"
+          } >> "${GITHUB_ENV}"
+
+          echo "Exported $(wc -l < "${release_dir}/rpm-manifest.txt") RPM packages (kernel: ${kernel_version:-unknown})"
+
       - name: Generate Build Tags
         id: gen-build-tags
         run: |
@@ -410,4 +438,88 @@ jobs:
           # https://github.com/coreos/rpm-ostree/issues/5509
           # use old bundle format, so we can use newer cosign 3.X.X instead of 2.X.X
           cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY ${IMAGE_REGISTRY}/${IMAGE_NAME}@${DIGEST}
+
+      - name: Create GitHub Release
+        if: github.event_name != 'pull_request' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          DIGEST: ${{ steps.push-image.outputs.digest }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          release_dir="${RUNNER_TEMP}/release"
+          prev_dir="${RUNNER_TEMP}/prev-release"
+          mkdir -p "${prev_dir}"
+
+          # 查找上一版非当前 IMAGE_VERSION 的 Release 作为对比基准
+          prev_tag="$(gh release list --limit 20 --json tagName,isDraft | jq -r \
+            --arg curr "${IMAGE_VERSION}" \
+            '[.[] | select(.isDraft == false and .tagName != $curr)][0].tagName // empty' 2>/dev/null || true)"
+
+          prev_manifest_arg=()
+          prev_commit=""
+          if [[ -n "${prev_tag}" ]]; then
+            echo "Previous release baseline: ${prev_tag}"
+            if gh release download "${prev_tag}" --pattern "rpm-manifest.txt" --dir "${prev_dir}" --clobber 2>/dev/null; then
+              prev_manifest_arg=(--previous-manifest "${prev_dir}/rpm-manifest.txt")
+            else
+              echo "Warning: previous release ${prev_tag} has no rpm-manifest.txt asset"
+            fi
+            if gh release download "${prev_tag}" --pattern "release-meta.json" --dir "${prev_dir}" --clobber 2>/dev/null; then
+              prev_commit="$(jq -r '.commit // empty' "${prev_dir}/release-meta.json" 2>/dev/null || true)"
+            fi
+          else
+            echo "No previous release found; creating initial baseline."
+          fi
+
+          git_log_file="${release_dir}/git-log.txt"
+          : > "${git_log_file}"
+          if [[ -n "${prev_commit}" && "${prev_commit}" != "${GITHUB_SHA}" ]]; then
+            gh api "repos/${GH_REPO}/compare/${prev_commit}...${GITHUB_SHA}" \
+              --jq '.commits[] | "`" + (.sha[0:7]) + "` " + (.commit.message | split("\n")[0])' \
+              > "${git_log_file}" 2>/dev/null || true
+          fi
+
+          r2_ref="${R2_REGISTRY}/${IMAGE_REGISTRY#ghcr.io/}/${IMAGE_NAME}"
+          python3 .github/scripts/generate_release_notes.py \
+            --current-manifest "${release_dir}/rpm-manifest.txt" \
+            "${prev_manifest_arg[@]}" \
+            --output-notes "${release_dir}/release-notes.md" \
+            --output-meta "${release_dir}/release-meta.json" \
+            --version "${IMAGE_VERSION}" \
+            --upstream-version "${RELEASE_UPSTREAM_VERSION:-}" \
+            --own-version "${RELEASE_OWN_VERSION:-}" \
+            --os-pretty-name "${RELEASE_OS_PRETTY_NAME:-}" \
+            --kernel-version "${RELEASE_KERNEL_VERSION:-}" \
+            --digest "${DIGEST}" \
+            --image-ref "${IMAGE_REGISTRY}/${IMAGE_NAME}" \
+            --r2-ref "${r2_ref}" \
+            --prev-tag "${prev_tag}" \
+            --commit "${GITHUB_SHA}" \
+            --prev-commit "${prev_commit}" \
+            --git-log-file "${git_log_file}" \
+            --run-url "${RUN_URL}"
+
+          if gh release view "${IMAGE_VERSION}" >/dev/null 2>&1; then
+            echo "Release ${IMAGE_VERSION} already exists; updating notes and assets."
+            gh release edit "${IMAGE_VERSION}" \
+              --title "${IMAGE_VERSION}" \
+              --notes-file "${release_dir}/release-notes.md" \
+              --latest
+            gh release upload "${IMAGE_VERSION}" \
+              "${release_dir}/rpm-manifest.txt" \
+              "${release_dir}/release-meta.json" \
+              --clobber
+          else
+            gh release create "${IMAGE_VERSION}" \
+              "${release_dir}/rpm-manifest.txt" \
+              "${release_dir}/release-meta.json" \
+              --target "${GITHUB_SHA}" \
+              --title "${IMAGE_VERSION}" \
+              --notes-file "${release_dir}/release-notes.md" \
+              --latest
+          fi
+
+          cat "${release_dir}/release-notes.md" >> "${GITHUB_STEP_SUMMARY}"
 

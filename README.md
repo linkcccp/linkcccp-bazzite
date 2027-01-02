@@ -151,7 +151,7 @@ podman build -t ghcr.io/linkcccp/linkcccp-bazzite:latest .
 
 | 工作流 | 触发 | 产物 |
 | --- | --- | --- |
-| `build.yml` | push 到 `main`、每月 1/6/11/16/21/26/31 日 10:05 UTC（约每 5 天）、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名；同时只把 `latest` 镜像到 Cloudflare R2 registry `oci.linkcf.top/linkcccp/linkcccp-bazzite`，随后清理旧 tag、GC 未引用 blob 并校验无残留 multipart upload |
+| `build.yml` | push 到 `main`、每月 1/6/11/16/21/26/31 日 10:05 UTC（约每 5 天）、手动、PR（仅验证） | 推送 `ghcr.io/linkcccp/linkcccp-bazzite`（`latest` + 日期/sha 别名 + 版本 tag），并用 cosign 签名；同时只把 `latest` 镜像到 Cloudflare R2 registry `oci.linkcf.top/linkcccp/linkcccp-bazzite`，随后清理旧 tag、GC 未引用 blob 并校验无残留 multipart upload；最后创建同名 GitHub Release，对比上一版 `rpm-manifest.txt` 输出系统与软件变化并附带清单与元数据 |
 | `cleanup-r2-registry.yml` | 手动 | 对 R2 registry 执行同样的清理：只保留 `latest` tag，删除未引用 blob，abort 并校验所有未完成 multipart upload |
 | `build-disk.yml` | 手动（可选上传 S3） | qcow2 + anaconda ISO（kickstart 装完后 `bootc switch` 到本镜像） |
 
